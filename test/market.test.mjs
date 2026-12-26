@@ -72,3 +72,74 @@ test('venue failures are isolated', async (t) => {
   assert.equal(a.series.BTC.length, 2)
   assert.deepEqual(b.failed, ['BTC'])
 })
+
+import { fetchInstrument } from '../dist/plan.js'
+
+const instrumentResponses = {
+  gateio: { precision: 1, amount_precision: 5, min_base_amount: '0.00001', min_quote_amount: '10' },
+  kucoin: {
+    code: '200000',
+    data: {
+      priceIncrement: '0.1',
+      baseIncrement: '0.00001',
+      baseMinSize: '0.00001',
+      minFunds: '10',
+    },
+  },
+  coinbase: {
+    base_increment: '0.00001',
+    price_increment: '0.1',
+    base_min_size: '0.00001',
+    quote_min_size: '10',
+  },
+  hyperliquid: hyperInfo.meta,
+  kraken: {
+    error: [],
+    result: { XXBTZUSD: { tick_size: '0.1', lot_decimals: 5, ordermin: '0.00001', costmin: '10' } },
+  },
+  htx: { status: 'ok', data: [{ symbol: 'btcusdt', pp: 1, ap: 5, lominoa: '0.00001', minov: 10 }] },
+  binance: {
+    symbols: [
+      {
+        filters: [
+          { filterType: 'LOT_SIZE', stepSize: '0.00001', minQty: '0.00001' },
+          { filterType: 'PRICE_FILTER', tickSize: '0.1' },
+          { filterType: 'NOTIONAL', minNotional: '10' },
+        ],
+      },
+    ],
+  },
+  bybit: {
+    retCode: 0,
+    result: {
+      list: [
+        {
+          priceFilter: { tickSize: '0.1' },
+          lotSizeFilter: { basePrecision: '0.00001', minOrderQty: '0.00001', minOrderAmt: '10' },
+        },
+      ],
+    },
+  },
+  okx: { code: '0', msg: '', data: [{ tickSz: '0.1', lotSz: '0.00001', minSz: '0.00001' }] },
+  bitget: {
+    code: '00000',
+    data: [
+      {
+        pricePrecision: '1',
+        quantityPrecision: '5',
+        minTradeAmount: '0.00001',
+        minTradeUSDT: '10',
+      },
+    ],
+  },
+}
+for (const venue of venues)
+  test(`${venue} instrument sizing`, async (t) => {
+    await server(t, () => instrumentResponses[venue])
+    assert.deepEqual(await fetchInstrument(venue, 'BTC', 9000), {
+      tick: '0.1',
+      lot: '0.00001',
+      minSize: '0.00001',
+      minNotional: venue === 'okx' ? '0' : '10',
+    })
+  })

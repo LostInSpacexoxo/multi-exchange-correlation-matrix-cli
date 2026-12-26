@@ -1,4 +1,4 @@
-import { Decimal } from 'decimal.js'
+import { Decimal as BaseDecimal } from 'decimal.js'
 import { symbolFor, type Venue } from './market.js'
 import {
   Binance,
@@ -14,6 +14,7 @@ import {
   transport,
 } from './sdk.js'
 
+export const Decimal = BaseDecimal.clone({ precision: 80 })
 export interface Instrument {
   tick: string
   lot: string
@@ -164,7 +165,7 @@ export interface Market {
   price: number
   rules: Instrument
 }
-export const caps = { order: 100, hour: 250, day: 500, pending: 3 } as const
+export const caps = Object.freeze({ order: 100, hour: 250, day: 500, pending: 3 })
 export function validateLeg(venue: Venue, l: Leg) {
   if (symbolFor(venue, l.asset) !== l.symbol || !['buy', 'sell'].includes(l.side))
     throw Error('Invalid order')
@@ -172,9 +173,11 @@ export function validateLeg(venue: Venue, l: Leg) {
     q = decimal(l.quantity),
     r = l.rules
   validateRules(r)
+  if (venue === 'binance' && (!p.eq(Number(l.price)) || !q.eq(Number(l.quantity))))
+    throw Error('Unsupported numeric precision')
   if (!p.mod(r.tick).isZero() || !q.mod(r.lot).isZero()) throw Error('Off tick or lot')
   const cost = p.mul(q)
-  if (cost.toFixed() !== l.notional || cost.gt(100))
+  if (cost.toFixed() !== l.notional || cost.gt(caps.order))
     throw Error('Invalid notional or per-order cap exceeded')
   if (q.lt(r.minSize) || cost.lt(r.minNotional)) throw Error('Below venue minimum')
 }
@@ -188,13 +191,13 @@ export function planHedge(
 ): Plan {
   if (asset.asset === hedge.asset || !Number.isFinite(beta) || !beta)
     throw Error('Need distinct assets and nonzero beta')
-  function leg(m: Market, s: Side, target: Decimal): Leg {
+  function leg(m: Market, s: Side, target: BaseDecimal): Leg {
     validateRules(m.rules)
     const p = decimal(new Decimal(m.price).toFixed())
       .div(m.rules.tick)
       .toDecimalPlaces(0, s === 'buy' ? Decimal.ROUND_DOWN : Decimal.ROUND_UP)
       .mul(m.rules.tick)
-    if (p.lte(0) || target.gt(100)) throw Error('Price below tick or per-order cap exceeded')
+    if (p.lte(0) || target.gt(caps.order)) throw Error('Price below tick or per-order cap exceeded')
     const q = target.div(p).div(m.rules.lot).floor().mul(m.rules.lot)
     const order = {
       asset: m.asset,
