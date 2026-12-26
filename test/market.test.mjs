@@ -143,3 +143,11 @@ for (const venue of venues)
       minNotional: venue === 'okx' ? '0' : '10',
     })
   })
+test('HTX hourly requests use the 60min period', async (t) => {
+  const { calls } = await server(t, () => ({
+    status: 'ok',
+    data: [{ id: 1699999200, open: 10, high: 11, low: 9, close: 10, amount: 2 }],
+  }))
+  await fetchCandles('htx', 'BTC', '1h', 5, ms + 3600000)
+  assert.equal(calls[0].url.searchParams.get('period'), '60min')
+})

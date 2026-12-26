@@ -132,7 +132,11 @@ async function request(
     }
     case 'htx':
       return (
-        await new Htx(transport).getKlines({ symbol, period: periods[interval], size: limit })
+        await new Htx(transport).getKlines({
+          symbol,
+          period: interval === '1h' ? '60min' : periods[interval],
+          size: limit,
+        })
       ).data.map((r) => bar(r.id * 1000, r.open, r.high, r.low, r.close, r.amount))
     case 'binance':
       return (await new Binance(transport).getKlines({ symbol, interval, limit })).map(
