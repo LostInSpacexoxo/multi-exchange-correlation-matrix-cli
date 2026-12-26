@@ -21,6 +21,19 @@ function accepted(id: unknown, state: State = 'open') {
     throw Error('Missing order ID')
   return { id: String(id), state }
 }
+function terminal(state?: string) {
+  switch (state?.toLowerCase()) {
+    case 'filled':
+      return 'filled' as const
+    case 'cancelled':
+    case 'canceled':
+    case 'partial-canceled':
+    case 'partiallyfilledcanceled':
+      return 'cancelled' as const
+    default:
+      return 'cancel-unknown' as const
+  }
+}
 function required(name: string) {
   const value = process.env[name]
   if (!value?.trim()) throw Error(`Missing ${name}`)
@@ -176,37 +189,45 @@ export function broker(venue: Venue) {
     switch (venue) {
       case 'gateio': {
         const r = await new Gate(options).cancelSpotOrder({ currency_pair: symbol, order_id: id })
-        return r.id === id && r.status === 'cancelled'
+        return terminal(r.id === id ? r.status : undefined)
       }
       case 'kucoin': {
         const r = await new Kucoin({ ...options, apiPassphrase: apiPass }).cancelHFOrderSync({
           symbol,
           orderId: id,
         })
-        return r.data.orderId === id
+        return terminal(
+          r.data.orderId === id && Number(r.data.remainSize) === 0
+            ? Number(r.data.canceledSize) > 0
+              ? 'cancelled'
+              : Number(r.data.dealSize) > 0
+                ? 'filled'
+                : undefined
+            : undefined,
+        )
       }
       case 'coinbase': {
         const client = new Coinbase(options)
         const [r] = (await client.cancelOrders({ order_ids: [id] })).results
-        if (!r.success || r.order_id !== id) return false
+        if (!r.success || r.order_id !== id) return terminal()
         const { order } = await client.getOrder({ order_id: id })
-        return order.order_id === id && ['CANCELLED', 'FILLED'].includes(order.status)
+        return terminal(order.order_id === id ? order.status : undefined)
       }
       case 'hyperliquid': {
         const r = await hyper?.cancelOrders({ cancels: [{ a: symbol, o: Number(id) }] })
-        return r?.status === 'ok' && r.response.data.statuses[0] === 'success'
+        return terminal(
+          r?.status === 'ok' && r.response.data.statuses[0] === 'success' ? 'cancelled' : undefined,
+        )
       }
       case 'kraken': {
         const r = await new Kraken(options).cancelOrder({ txid: id })
-        return r.result.count === 1 && !r.result.pending
+        return terminal(r.result.count === 1 && !r.result.pending ? 'cancelled' : undefined)
       }
       case 'htx': {
         const client = new Htx(options)
-        if ((await client.cancelOrderById({ orderId: id })).data !== id) return false
+        if ((await client.cancelOrderById({ orderId: id })).data !== id) return terminal()
         const { data } = await client.getOrder({ orderId: id })
-        return (
-          String(data.id) === id && ['canceled', 'partial-canceled', 'filled'].includes(data.state)
-        )
+        return terminal(String(data.id) === id ? data.state : undefined)
       }
       case 'binance': {
         const r = await new Binance({
@@ -214,40 +235,35 @@ export function broker(venue: Venue) {
           api_key: apiKey,
           api_secret: apiSecret,
         }).cancelOrder({ symbol, orderId: id })
-        return String(r.orderId) === id && r.status === 'CANCELED'
+        return terminal(String(r.orderId) === id ? r.status : undefined)
       }
       case 'bybit': {
         const client = new Bybit({ ...transport, key: apiKey, secret: apiSecret })
         const r = await client.cancelOrder({ category: 'spot', symbol, orderId: id })
-        if (r.retCode !== 0 || r.result.orderId !== id) return false
+        if (r.retCode !== 0 || r.result.orderId !== id) return terminal()
         const s = await client.getActiveOrders({
           category: 'spot',
           symbol,
           orderId: id,
           openOnly: 1,
         })
-        return (
-          s.retCode === 0 &&
-          s.result.list.some(
-            (o) =>
-              o.orderId === id &&
-              ['Cancelled', 'PartiallyFilledCanceled', 'Filled'].includes(o.orderStatus),
-          )
+        return terminal(
+          s.retCode === 0 ? s.result.list.find((o) => o.orderId === id)?.orderStatus : undefined,
         )
       }
       case 'okx': {
         const client = new Okx({ ...options, apiPass })
         const [r] = await client.cancelOrder({ instId: symbol, ordId: id })
-        if (r.sCode !== '0' || r.ordId !== id) return false
+        if (r.sCode !== '0' || r.ordId !== id) return terminal()
         const [o] = await client.getOrderDetails({ instId: symbol, ordId: id })
-        return o.ordId === id && ['canceled', 'filled'].includes(o.state)
+        return terminal(o.ordId === id ? o.state : undefined)
       }
       case 'bitget': {
         const client = new Bitget({ ...options, apiPass })
         if ((await client.spotCancelOrder({ symbol, orderId: id })).data.orderId !== id)
-          return false
+          return terminal()
         const { data } = await client.getSpotOrder({ orderId: id })
-        return data.some((o) => o.orderId === id && ['cancelled', 'filled'].includes(o.status))
+        return terminal(data.find((o) => o.orderId === id)?.status)
       }
     }
   }

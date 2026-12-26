@@ -179,8 +179,7 @@ export async function cancelOwned(venue: Venue, options: Guard = {}) {
         )
         .run(ref, id, proof)
       if (!claim.changes) continue
-      const ok = await client.cancel(symbol, id).catch(() => false)
-      const state = ok ? 'cancelled' : 'cancel-unknown'
+      const state = await client.cancel(symbol, id).catch(() => 'cancel-unknown')
       db.prepare('UPDATE orders SET state=? WHERE ref=?').run(state, ref)
       outcomes.push({ symbol, id, state })
     }

@@ -90,5 +90,9 @@ test('reject secret flags, unconfirmed live and unbounded watch before fetching'
     (e) => /0.1% builder fee/.test(e.stderr) && /confirm/.test(e.stderr),
   )
   await assert.rejects(run('watch', '--iterations', '0'))
+  await assert.rejects(
+    run('cancel-owned', '--venue', 'kraken', '--asset', 'BTC', '--live', '--confirm'),
+  )
+  await assert.rejects(run('plan', '--venue', 'kraken', '--venue', 'bybit'))
   assert.equal(calls.length, 0)
 })

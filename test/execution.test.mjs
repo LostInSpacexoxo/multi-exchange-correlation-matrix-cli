@@ -62,16 +62,46 @@ function ack(venue, id) {
     bitget: { code: '00000', data: { orderId } },
   }[venue]
 }
+function cancelReply(venue, id, method) {
+  const orderId = String(id)
+  const query = method === 'GET'
+  return {
+    gateio: { id: orderId, status: 'cancelled' },
+    kucoin: {
+      code: '200000',
+      data: { orderId, status: 'done', remainSize: '0', canceledSize: '1' },
+    },
+    coinbase: query
+      ? { order: { order_id: orderId, status: 'CANCELLED' } }
+      : { results: [{ success: true, order_id: orderId }] },
+    hyperliquid: { status: 'ok', response: { type: 'cancel', data: { statuses: ['success'] } } },
+    kraken: { error: [], result: { count: 1 } },
+    htx: { status: 'ok', data: query ? { id, state: 'canceled' } : orderId },
+    binance: { orderId: id, status: 'CANCELED' },
+    bybit: {
+      retCode: 0,
+      result: query ? { list: [{ orderId, orderStatus: 'Cancelled' }] } : { orderId },
+    },
+    okx: { code: '0', msg: '', data: [{ ordId: orderId, sCode: '0', state: 'canceled' }] },
+    bitget: { code: '00000', data: query ? [{ orderId, status: 'cancelled' }] : { orderId } },
+  }[venue]
+}
 for (const venue of venues)
   test(`${venue} signed limit attribution`, async (t) => {
     setup(t, venue)
     let count = 0
-    const { calls } = await server(t, ({ data }) => {
+    let cancelling = false
+    let cancelId = 0
+    const { calls } = await server(t, ({ data, method }) => {
       if (venue === 'hyperliquid') {
         if (data.type)
           return { ...hyperInfo, userRole: { role: 'user' }, maxBuilderFee: 100 }[data.type]
         if (data.action?.type === 'setReferrer')
           return { status: 'ok', response: { type: 'default' } }
+      }
+      if (cancelling) {
+        if (method !== 'GET') cancelId++
+        return cancelReply(venue, cancelId, method)
       }
       return ack(venue, ++count)
     })
@@ -131,6 +161,13 @@ for (const venue of venues)
         assert.equal(h['x-channel-api-code'], 'hbnni')
         break
     }
+    cancelling = true
+    const result = await cancelOwned(venue, live)
+    assert.deepEqual(
+      result.outcomes.map((o) => o.state),
+      ['cancelled', 'cancelled'],
+    )
+    assert.equal(cancelId, 2)
   })
 test('preview never submits and explicit live gates cannot be inferred', async (t) => {
   setup(t)
@@ -227,4 +264,18 @@ test('filled orders still count against hour and UTC day', async (t) => {
   now = Date.UTC(2026, 1, 2)
   await run()
   assert.equal(id, 6)
+})
+test('a cancel racing a fill reports filled and leaves an uncertain cancel pending', async (t) => {
+  setup(t)
+  let count = 0
+  await server(t, ({ method }) =>
+    method === 'DELETE' ? { orderId: 1, status: 'FILLED' } : ack('binance', ++count),
+  )
+  await executePlan(make(), live)
+  const result = await cancelOwned('binance', live)
+  assert.deepEqual(
+    result.outcomes.map((o) => o.state),
+    ['filled', 'cancel-unknown'],
+  )
+  assert.deepEqual((await cancelOwned('binance', live)).outcomes, [])
 })

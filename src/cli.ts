@@ -36,7 +36,8 @@ const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
 function parse() {
   try {
-    return parseArgs({
+    const args = parseArgs({
+      tokens: true,
       allowPositionals: true,
       options: {
         help: { type: 'boolean', short: 'h' },
@@ -65,6 +66,13 @@ function parse() {
         format: value,
       },
     })
+    const seen = new Set<string>()
+    for (const token of args.tokens)
+      if (token.kind === 'option') {
+        if (seen.has(token.name)) throw Error()
+        seen.add(token.name)
+      }
+    return args
   } catch {
     throw Error('Invalid arguments. See --help. Credentials are environment-only.')
   }
@@ -128,6 +136,15 @@ async function run() {
   )
     throw Error('Invalid command. See --help.')
   const order = command === 'plan' || command === 'cancel-owned'
+  if (
+    command === 'cancel-owned' &&
+    Object.keys(v).some((k) => !['venue', 'format', 'live', 'confirm'].includes(k))
+  )
+    throw Error(
+      'cancel-owned targets all verifiable orders at one venue. Asset filters are unsupported.',
+    )
+  if (!order && (v.asset || v.hedge || v.breakout || v.side || v.notional))
+    throw Error('Use --assets for market data. Order options require plan.')
   if ((v.live || v.confirm) && !order) throw Error('Live flags apply only to plan and cancel-owned')
   if (v.live && !v.confirm) throw Error('Live operation requires --confirm')
   const format = v.format ?? (command === 'watch' ? 'ndjson' : 'table')
@@ -158,7 +175,10 @@ async function run() {
         process.exitCode = 1
       if (format === 'json') console.log(JSON.stringify(result))
       else {
-        if (!result.outcomes.length) console.error('No verifiable owned orders.')
+        if (!result.outcomes.length) {
+          console.error('No verifiable owned orders.')
+          return
+        }
         print(
           result.outcomes.map((o) => ({ venue, dryRun: result.dryRun, ...o })),
           format,
@@ -178,6 +198,8 @@ async function run() {
       throw Error(
         'Plan needs distinct --asset and --hedge. Specify --side buy|sell and --notional for live use.',
       )
+    if (v.notional !== undefined && !/^\d+(\.\d+)?$/.test(v.notional))
+      throw Error('Use decimal notional')
     const now = Date.now()
     const [{ series }] = await fetchMarkets([venue], [asset, hedge], interval, limit, now)
     const beta = v.breakout
